@@ -99,7 +99,7 @@ footer a{color:#8fe0da}
 </header>
 <div class="settings" id="settings">
   <div><b>Triage AI</b> <span class="seg" id="modelSeg"></span></div>
-  <div><b>Risk threshold</b> <input type="range" id="thr" min="0.05" max="0.95" step="0.05" value="0.5" aria-label="Risk threshold"> <span class="thrv" id="thrv">0.50</span></div>
+  <div><b>Risk threshold</b> <input type="range" id="thr" min="0.05" max="0.95" step="0.05" value="0.4" aria-label="Risk threshold"> <span class="thrv" id="thrv">0.40</span></div>
   <div class="note" style="color:#9fc3d6">Everything on the page reacts to these two settings.</div>
 </div>
 
@@ -244,7 +244,7 @@ footer a{color:#8fe0da}
     <div class="card"><h3 style="margin-top:0">Decision Tree</h3><p>A short flowchart of yes/no questions (depth 4). Easy to read, but it can be unstable.</p></div>
     <div class="card"><h3 style="margin-top:0">Random Forest</h3><p>300 trees that vote together. More flexible, harder to explain.</p></div>
   </div>
-  <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Model comparison at threshold <span id="cmpThr"></span></h3><table id="cmp"></table><p class="note">Accuracy alone is misleading here: because strokes are rare, sensitivity and AUROC tell the real story.</p></div>
+  <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Model comparison at threshold <span id="cmpThr"></span></h3><table id="cmp"></table><p class="note">Accuracy alone is misleading: the do-nothing baseline scores 95% accuracy while catching zero strokes. CV AUROC comes from 5-fold cross-validation on the training data only and is what we used to pick the model.</p></div>
   <div class="grid g2" style="margin-top:16px">
     <div class="card"><h3 style="margin-top:0">ROC curves</h3><canvas id="rocC" height="340"></canvas><p class="note">A curve closer to the top-left corner is better. The dot marks the selected model at your threshold. Drag the threshold slider at the top.</p></div>
     <div class="card"><h3 style="margin-top:0">Confusion matrix: <span id="cmName"></span></h3><div id="cmWrap"></div>
@@ -258,14 +258,14 @@ footer a{color:#8fe0da}
   <div class="paper" id="summary" style="margin-top:16px"></div>
 </section>
 </main>
-<footer>Jeremy Messer &middot; CAI5735 Final Project &middot; <a href="https://github.com/jeremytmesser-cpu/Final_Project" target="_blank" rel="noopener">GitHub repository</a> &middot; Data: <a href="https://www.kaggle.com/datasets/fedesoriano/stroke-prediction-dataset" target="_blank" rel="noopener">Kaggle, fedesoriano</a><br><span style="opacity:.7">A classroom demonstration, not medical advice.</span></footer>
+<footer>Jeremy Messer and James Jobczynski &middot; CAI5735 Final Project &middot; <a href="https://github.com/jeremytmesser-cpu/Final_Project" target="_blank" rel="noopener">GitHub repository</a> &middot; Data: <a href="https://www.kaggle.com/datasets/fedesoriano/stroke-prediction-dataset" target="_blank" rel="noopener">Kaggle, fedesoriano</a><br><span style="opacity:.7">A classroom demonstration, not medical advice.</span></footer>
 
 <script>
 "use strict";
 const NAMES=["Logistic Regression","Decision Tree","Random Forest"];
 const COLORS={"Logistic Regression":"#1aa6a0","Decision Tree":"#f4a261","Random Forest":"#7b5ea7"};
 const FEAT_LABEL={age:"Age",avg_glucose_level:"Average glucose level",bmi:"BMI"};
-const S={model:"Logistic Regression",thr:0.5,age:72,glu:185,bmi:31,htn:1,hd:0};
+const S={model:"Logistic Regression",thr:0.4,age:72,glu:185,bmi:31,htn:1,hd:0};
 let D=null;
 const $=s=>document.querySelector(s);
 const pct=(v,d=1)=>(100*v).toFixed(d)+"%";
@@ -387,12 +387,12 @@ function animECG(t){
 /* ---------- comparison, ROC, confusion ---------- */
 function metrics(name){const e=D.eval[name].thr[tkey()];const tp=e.tp,fn=e.fn,fp=e.fp,tn=e.tn;
   return {tp,fn,fp,tn,sens:tp/(tp+fn),spec:tn/(tn+fp),acc:(tp+tn)/(tp+tn+fp+fn),auc:D.eval[name].auc,ppv:tp+fp?tp/(tp+fp):0}}
-function bestName(){return NAMES.reduce((a,b)=>D.eval[a].auc>=D.eval[b].auc?a:b)}
+function bestName(){return D.selected.model}
 function renderCompare(){
   $("#cmpThr").textContent=tkey();const best=bestName();
   const bar=(v,c)=>'<span class="bar" style="width:'+Math.round(v*90)+'px;background:'+c+'"></span>'+pct(v);
-  $("#cmp").innerHTML='<tr><th>Model</th><th>Accuracy</th><th>Sensitivity</th><th>Specificity</th><th>AUROC</th><th>Missed / false alarms</th></tr>'+NAMES.map(n=>{const m=metrics(n);
-    return '<tr'+(n===S.model?' style="background:#eef7f6"':'')+'><td><b>'+n+'</b>'+(n===best?'<span class="best">BEST AUROC</span>':'')+'</td><td>'+bar(m.acc,"#8aa5b5")+'</td><td>'+bar(m.sens,"#e5383b")+'</td><td>'+bar(m.spec,"#2a9d5c")+'</td><td><b>'+m.auc.toFixed(3)+'</b></td><td>'+m.fn+' / '+m.fp+'</td></tr>'}).join("")}
+  $("#cmp").innerHTML='<tr><th>Model</th><th>Accuracy</th><th>Sensitivity</th><th>Specificity</th><th>Test AUROC</th><th>CV AUROC</th><th>Missed / false alarms</th></tr>'+NAMES.map(n=>{const m=metrics(n);
+    return '<tr'+(n===S.model?' style="background:#eef7f6"':'')+'><td><b>'+n+'</b>'+(n===best?'<span class="best">SELECTED</span>':'')+'</td><td>'+bar(m.acc,"#8aa5b5")+'</td><td>'+bar(m.sens,"#e5383b")+'</td><td>'+bar(m.spec,"#2a9d5c")+'</td><td><b>'+m.auc.toFixed(3)+'</b></td><td>'+D.eval[n].cvAuc.toFixed(3)+'</td><td>'+m.fn+' / '+m.fp+'</td></tr>'}).join("")+'<tr style="color:#5d6b78"><td><b>Majority-class baseline</b> <span class="note">(says "no stroke" for everyone)</span></td><td>'+bar(D.baseline.accuracy,"#8aa5b5")+'</td><td>'+bar(0,"#e5383b")+'</td><td>'+bar(1,"#2a9d5c")+'</td><td><b>0.500</b></td><td>0.500</td><td>'+D.baseline.fn+' / 0</td></tr>'}
 
 function cv(id){const c=$(id);const r=c.getBoundingClientRect();const d=window.devicePixelRatio||1;c.width=Math.max(10,r.width*d);c.height=Math.max(10,r.height*d);const x=c.getContext("2d");x.setTransform(d,0,0,d,0,0);return [x,r.width,r.height]}
 function drawROC(){if(!D)return;const [x,W,H]=cv("#rocC");const L=46,R=12,T=12,B=40;const pw=W-L-R,ph=H-T-B;
@@ -428,18 +428,20 @@ function renderCM(){const m=metrics(S.model);$("#cmName").textContent=S.model+" 
   $("#cmNote").textContent="Of the "+(m.tp+m.fp)+" patients this setting flags as high risk, "+m.tp+" really had a stroke ("+pct(m.ppv,0)+"). Lowering the threshold catches more strokes but raises false alarms."}
 
 function renderSummary(){
-  const best=bestName();const keep=S.thr;const e=D.eval[best].thr["0.50"];const tp=e.tp,fn=e.fn,fp=e.fp,tn=e.tn;
+  const best=bestName();const T=D.selected.threshold;const k=T.toFixed(2);
+  const e=D.eval[best].thr[k],e5=D.eval[best].thr["0.50"];const tp=e.tp,fn=e.fn,fp=e.fp,tn=e.tn;
   const sens=tp/(tp+fn),spec=tn/(tn+fp),ppv=tp/(tp+fp);
-  const lr=D.eval["Logistic Regression"].auc,rf=D.eval["Random Forest"].auc,dt=D.eval["Decision Tree"].auc;
-  const t4=D.eval[best].thr["0.40"],t3=D.eval[best].thr["0.30"];
+  const lr=D.eval["Logistic Regression"],rf=D.eval["Random Forest"],dt=D.eval["Decision Tree"];
+  const tr=D.trainThr.find(r=>Math.abs(r.Threshold-T)<1e-9),tr5=D.trainThr.find(r=>Math.abs(r.Threshold-0.5)<1e-9);
   $("#summary").innerHTML='<h3>Discharge summary</h3>'+
-  '<p><b>Best model: '+best+'.</b> It has the highest AUROC ('+D.eval[best].auc.toFixed(3)+', versus '+(best==="Logistic Regression"?rf.toFixed(3)+' for the random forest':lr.toFixed(3)+' for logistic regression')+' and '+dt.toFixed(3)+' for the decision tree) and it is the simplest and easiest to explain, so there is no reason to prefer a more complicated model that does not do better.</p>'+
-  '<p><b>Recommended threshold: 0.50.</b> Missing a stroke costs far more than a false alarm, so sensitivity matters. At 0.50 the model catches '+tp+' of '+(tp+fn)+' test-set strokes ('+pct(sens)+') while clearing '+pct(spec)+' of patients who did not have one. Lowering the threshold to 0.40 would catch '+(t4.tp-tp)+' more stroke'+(t4.tp-tp===1?"":"s")+' but add '+(t4.fp-fp)+' false alarms, and 0.30 would catch '+(t3.tp-tp)+' more but add '+(t3.fp-fp)+'. That is a poor trade for a screening tool, so 0.50 is a reasonable balance. Move the threshold slider to explore it.</p>'+
-  '<p><b>Answer to the research question.</b> Age, average glucose level, BMI, hypertension and heart disease predict stroke <i>moderately well</i>. An AUROC of '+D.eval[best].auc.toFixed(2)+' means the model ranks a randomly chosen stroke patient above a randomly chosen non-stroke patient about '+pct(D.eval[best].auc,0)+' of the time, and at the recommended threshold it flags '+pct(sens,0)+' of strokes.</p>'+
+  '<p><b>Best model: '+best+'.</b> It had the highest cross-validated AUROC on the training data ('+D.eval[best].cvAuc.toFixed(3)+', versus '+rf.cvAuc.toFixed(3)+' for the random forest and '+dt.cvAuc.toFixed(3)+' for the decision tree), and it is the easiest to explain. On the held-out test set the AUROCs were '+lr.auc.toFixed(3)+', '+rf.auc.toFixed(3)+' and '+dt.auc.toFixed(3)+'. Logistic regression and the random forest are very close, so we cannot claim one is truly better.</p>'+
+  '<p><b>Chosen threshold: '+k+'.</b> We set an illustrative goal of at least 80% sensitivity on the training data (out-of-fold) and took the highest-specificity threshold that met it. At 0.50 training sensitivity was '+pct(tr5.Sensitivity,1)+', below the goal; at '+k+' it was '+pct(tr.Sensitivity,1)+' with specificity '+pct(tr.Specificity,1)+'. On the held-out test set, '+k+' catches '+tp+' of '+(tp+fn)+' strokes ('+pct(sens,1)+'), misses '+fn+' and flags '+fp+' patients who had no stroke (specificity '+pct(spec,1)+'). Compared with 0.50 that is '+(tp-e5.tp)+' more strokes caught for '+(fp-e5.fp)+' more false alarms. This is a screening-workload trade-off, not a validated clinical policy. Move the threshold slider to explore it.</p>'+
+  '<p><b>Answer to the research question.</b> Age, average glucose level, BMI, hypertension and heart disease predict recorded stroke <i>moderately well</i>. An AUROC of '+D.eval[best].auc.toFixed(2)+' means the model ranks a randomly chosen stroke patient above a randomly chosen non-stroke patient about '+pct(D.eval[best].auc,0)+' of the time. A model that always says &ldquo;no stroke&rdquo; is '+pct(D.baseline.accuracy,1)+' accurate but finds none, so accuracy is not the right yardstick.</p>'+
   '<p><b>Important limits.</b></p><ul>'+
   '<li>Because strokes are rare, only about '+pct(ppv,0)+' of the patients flagged high risk actually had a stroke. This is a <b>screening aid for prioritizing follow-up</b>, not a diagnosis.</li>'+
-  '<li>The results come from one train/test split of one educational dataset of unknown origin, and the models have not been validated on real patients.</li>'+
-  '<li>Other known risk factors (such as smoking and measured blood pressure) were not used.</li></ul>'}
+  '<li>The outcome is recorded stroke status, not a future stroke, and we do not know when the predictors were measured or how representative the patients are. Associations are not causal.</li>'+
+  '<li>Balanced class weights can distort calibration, so the scores are not true absolute risks.</li>'+
+  '<li>One split with only '+D.meta.strokesTest+' stroke cases in the test set cannot establish clinical usefulness. External validation, calibration and subgroup checks would be needed before any real use.</li></ul>'}
 </script>
 </body>
 </html>
