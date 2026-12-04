@@ -1,5 +1,5 @@
 # CAI5735 Final Project - Stroke Prediction (Marimo notebook)
-# Group members: Jeremy Messer
+# Group members: Jeremy Messer, James Jobczynski
 # GitHub repository: https://github.com/jeremytmesser-cpu/Final_Project
 import marimo
 
@@ -9,6 +9,7 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
+    # GitHub repository: https://github.com/jeremytmesser-cpu/Final_Project
     # Import the libraries used throughout the notebook.
     import marimo as mo
     import numpy as np
@@ -23,6 +24,8 @@ def _(mo):
     mo.md(
         r"""
     # Predicting Stroke From Clinical Measurements
+
+    **Group members:** Jeremy Messer and James Jobczynski
 
     **Research question:** How accurately can age, average glucose level, BMI,
     hypertension and heart disease predict whether a patient has had a stroke?
@@ -94,10 +97,8 @@ def _(X_test, X_train, pd, y_test, y_train):
         ),
         "Random Forest": make_pipeline(
             SimpleImputer(strategy="median"),
-            RandomForestClassifier(
-                n_estimators=300, max_depth=6, min_samples_leaf=10,
-                class_weight="balanced", random_state=42,
-            ),
+            RandomForestClassifier(n_estimators=300, max_depth=6, min_samples_leaf=10,
+                                   class_weight="balanced", random_state=42),
         ),
     }
 
@@ -118,10 +119,11 @@ def _(X_test, X_train, pd, y_test, y_train):
                 "Sensitivity": _tp / (_tp + _fn),
                 "Specificity": _tn / (_tn + _fp),
                 "AUROC": roc_auc_score(y_test, _p),
+                "Precision": _tp / (_tp + _fp) if _tp + _fp else 0.0,
             }
         )
-    results = pd.DataFrame(rows).round(3)
-    results
+    results = pd.DataFrame(rows)
+    results.round(3)
     return confusion_matrix, models, probs, results
 
 
@@ -134,7 +136,7 @@ def _(plt, probs, results, y_test):
     for _name, _p in probs.items():
         _fpr, _tpr, _ = roc_curve(y_test, _p)
         _auc = results.loc[results["Model"] == _name, "AUROC"].iloc[0]
-        _ax.plot(_fpr, _tpr, label=f"{_name} (AUROC = {_auc})")
+        _ax.plot(_fpr, _tpr, label=f"{_name} (AUROC = {_auc:.3f})")
     _ax.plot([0, 1], [0, 1], "k--", label="Chance")
     _ax.set_xlabel("False positive rate (1 - specificity)")
     _ax.set_ylabel("True positive rate (sensitivity)")
@@ -178,65 +180,119 @@ def _(models, pd):
     demo = pd.DataFrame(
         {
             "Model": list(models.keys()),
-            "Predicted stroke probability": [
+            "Stroke classification score": [
                 round(float(_m.predict_proba(new_patient)[0, 1]), 3) for _m in models.values()
             ],
             "Predicted class (0.5 threshold)": [
-                int(_m.predict(new_patient)[0]) for _m in models.values()
+                int(_m.predict_proba(new_patient)[0, 1] >= 0.5) for _m in models.values()
             ],
         }
     )
     demo
-    return
+    return (demo,)
 
 
 @app.cell
-def _(pd, probs, y_test):
-    # Check how the chosen model (Logistic Regression) behaves at different thresholds.
-    _p = probs["Logistic Regression"]
+def _(X_train, y_train, models, pd):
+    # Select model and threshold using training-only out-of-fold predictions.
+    from sklearn.model_selection import StratifiedKFold, cross_val_predict
+    from sklearn.metrics import roc_auc_score as cv_auc, confusion_matrix as cv_cm
+    _cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cv_scores = {}
+    cv_probs = {}
+    for _name, _model in models.items():
+        _p = cross_val_predict(_model, X_train, y_train, cv=_cv, method="predict_proba")[:, 1]
+        cv_probs[_name] = _p
+        cv_scores[_name] = cv_auc(y_train, _p)
+    selected_model = max(cv_scores, key=cv_scores.get)
     _rows = []
-    for _t in [0.3, 0.4, 0.5, 0.6, 0.7]:
-        _pred = (_p >= _t).astype(int)
-        _tp = int(((_pred == 1) & (y_test == 1)).sum())
-        _fn = int(((_pred == 0) & (y_test == 1)).sum())
-        _fp = int(((_pred == 1) & (y_test == 0)).sum())
-        _tn = int(((_pred == 0) & (y_test == 0)).sum())
-        _rows.append(
-            {
-                "Threshold": _t,
-                "Sensitivity": round(_tp / (_tp + _fn), 3),
-                "Specificity": round(_tn / (_tn + _fp), 3),
-                "Missed strokes (FN)": _fn,
-                "False alarms (FP)": _fp,
-            }
-        )
-    pd.DataFrame(_rows)
+    for _t in [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]:
+        _tn, _fp, _fn, _tp = cv_cm(y_train, cv_probs[selected_model] >= _t, labels=[0, 1]).ravel()
+        _rows.append({"Threshold": _t, "Sensitivity": _tp/(_tp+_fn), "Specificity": _tn/(_tn+_fp)})
+    cv_thresholds = pd.DataFrame(_rows)
+    # Illustrative screening target, not a clinically validated requirement.
+    _eligible = cv_thresholds[cv_thresholds.Sensitivity >= 0.80]
+    selected_threshold = float((_eligible if len(_eligible) else cv_thresholds).sort_values(
+        ["Specificity", "Sensitivity"] if len(_eligible) else ["Sensitivity", "Specificity"], ascending=False).iloc[0].Threshold)
+    pd.DataFrame({"Model": list(cv_scores), "Training CV AUROC": list(cv_scores.values())})
+    return cv_scores, cv_thresholds, selected_model, selected_threshold
+
+
+@app.cell
+def _(pd, results, cv_scores, y_test):
+    # Compare all models with a no-stroke baseline; precision is undefined for no flags.
+    comparison = results.copy()
+    comparison["Training CV AUROC"] = comparison.Model.map(cv_scores)
+    _n0 = int((y_test == 0).sum())
+    _n1 = int((y_test == 1).sum())
+    comparison = pd.concat([comparison, pd.DataFrame([{
+        "Model": "Majority-class baseline", "TN": _n0, "FP": 0, "FN": _n1, "TP": 0,
+        "Accuracy": _n0 / (_n0 + _n1), "Sensitivity": 0.0, "Specificity": 1.0,
+        "AUROC": 0.5, "Precision": float("nan"), "Training CV AUROC": 0.5,
+    }])], ignore_index=True)
+    comparison.round(3)
+    return (comparison,)
+
+
+@app.cell
+def _(cv_thresholds):
+    # Display training-only threshold evidence separately from held-out evaluation.
+    cv_thresholds.round(3)
     return
 
 
 @app.cell
-def _(mo):
-    # Written justification for the model choice and threshold.
-    mo.md(
-        r"""
+def _(pd, probs, y_test, selected_model, selected_threshold):
+    # Evaluate the selected model on held-out records across thresholds.
+    _rows = []
+    for _t in sorted(set([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, selected_threshold])):
+        _pred = probs[selected_model] >= _t
+        _tp = int((_pred & (y_test == 1)).sum())
+        _fn = int((~_pred & (y_test == 1)).sum())
+        _fp = int((_pred & (y_test == 0)).sum())
+        _tn = int((~_pred & (y_test == 0)).sum())
+        _rows.append({"Model": selected_model, "Threshold": _t, "Selected": _t == selected_threshold,
+                      "Sensitivity": _tp/(_tp+_fn), "Specificity": _tn/(_tn+_fp),
+                      "Precision": _tp/(_tp+_fp) if _tp+_fp else 0.0,
+                      "TP": _tp, "FN": _fn, "FP": _fp, "TN": _tn, "Flagged": _tp+_fp})
+    threshold_results = pd.DataFrame(_rows)
+    threshold_results.round(3)
+    return (threshold_results,)
+
+
+@app.cell
+def _(mo, results, cv_scores, selected_model, selected_threshold, threshold_results, y_test):
+    # Explain the model choice, threshold trade-off and limitations.
+    _r = results.set_index("Model").loc[selected_model]
+    _t = threshold_results.loc[threshold_results.Selected].iloc[0]
+    _rf = results.set_index("Model").loc["Random Forest"]
+    _lr = results.set_index("Model").loc["Logistic Regression"]
+    _baseline = (y_test == 0).mean()
+    _default = threshold_results.loc[threshold_results.Threshold == 0.5].iloc[0]
+    mo.md(f"""
     ## Model comparison and threshold
 
-    **Best model: Logistic Regression.** It has the highest AUROC (0.841, versus
-    0.836 for the random forest and 0.806 for the decision tree), the best accuracy
-    and specificity, and a sensitivity within one patient of the random forest. It is also
-    the simplest and easiest to explain to clinicians, so there is no reason to prefer a
-    more complex model that does not perform better.
+    The majority-class baseline achieves {_baseline:.1%} test accuracy while identifying no stroke cases.
+    We selected {selected_model} using the highest training cross-validation AUROC ({cv_scores[selected_model]:.3f}).
+    Its held-out AUROC was {_r.AUROC:.3f}, with sensitivity {_r.Sensitivity:.1%} and specificity {_r.Specificity:.1%} at the default threshold.
+    At the default threshold, random forest has accuracy {_rf.Accuracy:.1%}, sensitivity {_rf.Sensitivity:.1%}, specificity {_rf.Specificity:.1%}, precision {_rf.Precision:.1%} and test AUROC {_rf.AUROC:.3f}. Logistic regression has accuracy {_lr.Accuracy:.1%}, sensitivity {_lr.Sensitivity:.1%}, specificity {_lr.Specificity:.1%}, precision {_lr.Precision:.1%} and test AUROC {_lr.AUROC:.3f}. The test AUROC difference alone does not establish statistical superiority. Logistic regression is relatively interpretable. Accuracy alone is misleading because stroke cases are rare.
 
-    **Threshold: 0.5 (with class weights balanced).** Missing a stroke is much more
-    costly than a false alarm, so we want high sensitivity. At 0.5 the model already
-    catches about 79% of strokes. Because strokes are rare, there are already many more
-    false alarms than true detections; lowering the threshold further would raise
-    sensitivity a little but flood the clinic with false positives. The table above shows
-    this trade-off. This model is a screening aid, not a diagnosis.
-    """
-    )
+    ## Threshold justification
+
+    We chose a threshold of {selected_threshold:.2f} using training-only cross-validation, aiming for at least 80% sensitivity and maximizing specificity among eligible thresholds (or maximizing sensitivity if none qualify).
+    On the held-out test set this flags {int(_t.Flagged)} records, identifies {int(_t.TP)} stroke cases, misses {int(_t.FN)}, and produces {int(_t.FP)} false positives. Sensitivity is {_t.Sensitivity:.1%} and specificity is {_t.Specificity:.1%}.
+    Compared with 0.50, this changes detected cases by {int(_t.TP-_default.TP):+d}, false positives by {int(_t.FP-_default.FP):+d}, and flagged records by {int(_t.Flagged-_default.Flagged):+d}.
+
+    ## Limitations
+
+    The 80% target is an illustrative screening preference, not a clinical standard. Class weighting may distort probability calibration.
+    This dataset records stroke status; timing, representativeness and external validity are uncertain. The model is educational and not suitable for diagnosis or prospective clinical risk prediction.
+    
+    **AI assistance:** ChatGPT assisted with code revision, numerical checks and drafting the interpretation. The team should review and understand the final analysis.
+    """)
     return
 
 
 if __name__ == "__main__":
     app.run()
+
