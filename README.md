@@ -6,7 +6,7 @@
 
 ## Links
 - **Interactive app (GitHub Pages):** https://jeremytmesser-cpu.github.io/Final_Project/
-- **Video (YouTube):** _add link_
+- **Video (YouTube):** (https://youtu.be/xthYTEGcW2A)
 - **Notebook:** `stroke_notebook.py` (Marimo)
 
 ## Dataset
